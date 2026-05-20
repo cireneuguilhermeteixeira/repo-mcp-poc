@@ -2,14 +2,14 @@
 
 ## 1. Goal
 
-A reusable MCP server, **Repo MCP**, that lets Claude Code answer arbitrary
+A reusable MCP server, **Repo MCP**, that lets Codex and Claude Code answer arbitrary
 questions about one or more local copies of GitHub repositories without ever
 loading the whole codebase into the context window.
 
 A user installs the tool once with `install.sh`. From then on they can register
 any GitHub URL; the tool clones the repo to a known location, keeps it fresh
 once per day, and exposes a small set of MCP tools (`list_files`, `read_file`,
-`grep`, `tree`, `git_log`, …) that Claude uses to navigate the repo on demand.
+`grep`, `tree`, `git_log`, …) that Codex or Claude use to navigate the repo on demand.
 
 ## 2. Non-Goals
 
@@ -22,13 +22,13 @@ once per day, and exposes a small set of MCP tools (`list_files`, `read_file`,
 
 ## 3. User Stories
 
-1. **Install once.** I run `./install.sh`; my Claude Code now has a
+1. **Install once.** I run `./install.sh`; Codex and Claude Code now have a
    `repo-mcp` server registered globally.
 2. **Add a repo.** I run `repo-mcp add` (or invoke an MCP tool); it asks for
    the GitHub URL, clones it to `~/.mcp/repo-tool/repos/<name>`, and remembers
    it.
-3. **Ask questions.** In Claude Code I ask "where is auth handled in
-   `acme/api`?". Claude calls `grep`, `read_file`, etc. against the registered
+3. **Ask questions.** In Codex or Claude Code I ask "where is auth handled in
+   `acme/api`?". The client calls `grep`, `read_file`, etc. against the registered
    repo and answers — without me pasting any files.
 4. **Stay current.** The next day I ask another question; the server notices
    the repo hasn't been pulled in >24h and runs `git pull --ff-only`
@@ -40,7 +40,7 @@ once per day, and exposes a small set of MCP tools (`list_files`, `read_file`,
 
 ```
 ┌────────────────────────────────┐
-│  Claude Code (MCP client)      │
+│  Codex / Claude Code client    │
 └──────────────┬─────────────────┘
                │ stdio (MCP)
                ▼
@@ -65,7 +65,7 @@ once per day, and exposes a small set of MCP tools (`list_files`, `read_file`,
 ### Stack
 - **Language:** TypeScript 6.x on Node ≥ 20.
 - **MCP SDK:** `@modelcontextprotocol/sdk`.
-- **Transport:** stdio (default Claude Code MCP mode).
+- **Transport:** stdio (default MCP mode for Codex and Claude Code).
 - **External binaries required on PATH:** `git`, `rg` (ripgrep).
 - **No DB.** State is two JSON files (`registry.json` + per-repo `meta.json`).
 - **Platforms:** macOS and Linux. No Windows.
@@ -138,7 +138,13 @@ Steps, in order, with hard-fail on any error:
    `~/.mcp/repo-tool/`; run `npm ci --omit=dev` there.
 5. **Write entrypoint:** `~/.mcp/repo-tool/bin/repo-mcp` — a small shebang
    script (`#!/usr/bin/env node`) that requires the built server.
-6. **Register with Claude Code (global):**
+6. **Register with both clients (global):**
+   Patch `~/.codex/config.toml` to add:
+   ```toml
+   [mcp_servers.repo-mcp]
+   command = "$HOME/.mcp/repo-tool/bin/repo-mcp"
+   args = []
+   ```
    Patch `~/.claude.json` (the user-scope MCP config) to add:
    ```json
    {
@@ -151,8 +157,8 @@ Steps, in order, with hard-fail on any error:
    }
    ```
    Idempotent: if the entry exists, leave it. `install.sh` resolves `$HOME`
-   at install time before writing the JSON, since Claude Code's MCP config
-   does not expand shell variables.
+   at install time before writing the config files, since client config
+   expansion rules differ.
 7. **First-run wizard (interactive prompts):**
    - "Add a GitHub repo now? [y/N]"
    - If yes → ask "GitHub URL:", clone it, append to `registry.json`.
@@ -160,8 +166,8 @@ Steps, in order, with hard-fail on any error:
 8. Print summary: where things were installed, how to add more repos later,
    how to uninstall.
 
-An accompanying `uninstall.sh` removes the directory and the
-`claude.json` entry.
+An accompanying `uninstall.sh` removes the directory and unregisters the
+server from both client config files.
 
 ## 7. MCP Tool Surface
 
@@ -182,7 +188,7 @@ name) so a single server instance serves many repos.
 
 There are **no artificial truncation caps** on `read_file` content or `grep`
 match counts. The tools return what was asked for. The job of keeping the
-main Claude Code context window small lives in the *client* (§8), not in
+main client context window small lives in the *client* (§8), not in
 arbitrary server-side limits.
 
 ### Why this surface?
@@ -194,8 +200,8 @@ arbitrary server-side limits.
 
 ## 8. Context-Window Strategy
 
-The core promise is **"answer any question without bloating the main Claude
-Code context window."**
+The core promise is **"answer any question without bloating the main client
+context window."**
 
 This is achieved by a **separation of concerns**:
 
@@ -206,9 +212,8 @@ This is achieved by a **separation of concerns**:
 
 ### Client pattern: drive `repo-mcp` from a sub-agent
 
-In Claude Code, the user (or a slash command) invokes the built-in `Agent`
-tool with `subagent_type=Explore` (or any other agent) and a prompt of the
-form:
+In Codex or Claude Code, the user drives `repo-mcp` from a sub-agent or
+agent-style workflow and uses a prompt of the form:
 
 > "Using the `repo-mcp` MCP tools against repo `<name>`, answer: `<question>`.
 > Read whatever files you need, then return a concise answer with file:line
@@ -237,7 +242,7 @@ the main context window.
 
 ### What we explicitly are NOT doing
 - Not implementing a server-side `ask_repo(question)` tool that runs its own
-  Claude API loop. The client already has a sub-agent primitive; duplicating
+  LLM API loop. The client already has a sub-agent primitive; duplicating
   it server-side would mean an extra API key, extra cost, and extra latency.
 - Not silently truncating tool output. If a user really invokes `read_file`
   on a 50 MB binary blob, that's their problem — the blocklist already
@@ -259,7 +264,7 @@ On every tool call that targets a specific repo:
    - On success: update `last_pull_at = now`, `last_pull_status = "ok"`.
    - On failure (network, conflict, detached HEAD, etc.): record
      `last_pull_status = "<reason>"`, **but still proceed** with the stale
-     copy. Surface a `stale: true` field in the tool response so Claude can
+     copy. Surface a `stale: true` field in the tool response so Codex or Claude can
      mention it if relevant.
 
 Rationale: the daily-pull requirement is "best effort, transparent." The
@@ -278,14 +283,14 @@ perspective; the lazy guard is the only path that touches `git`.
 | Pattern that matches 10k lines        | Return all matches; sub-agent decides how to narrow.        |
 | Repo deleted from disk out-of-band    | Mark in registry as `missing`; tools return clear error.    |
 | User asks about an un-registered repo | Tool returns list of registered repos + hint to `add_repo`. |
-| Two Claude sessions hit same repo     | Lockfile serializes pulls; reads are concurrent-safe.       |
+| Two client sessions hit same repo     | Lockfile serializes pulls; reads are concurrent-safe.       |
 
 ## 11. MVP 1
 
 Scope of the first deliverable — everything below ships together as MVP 1:
 
 - **Skeleton:** TS 6.x project, MCP server boots over stdio, `list_repos`
-  works, `install.sh` registers the server globally with Claude Code.
+  works, `install.sh` registers the server globally with Codex and Claude Code.
 - **Core tools:** `tree`, `list_files`, `read_file` (full file, line-numbered,
   no caps), `grep` (with surrounding context lines).
 - **Registry:** `add_repo`, `remove_repo`, persistence in `registry.json`
@@ -298,11 +303,11 @@ Scope of the first deliverable — everything below ships together as MVP 1:
 
 ## 12. Success Criteria
 
-- One install command followed by one repo URL is enough to ask Claude
+- One install command followed by one repo URL is enough to ask Codex or Claude
   questions about that codebase.
 - A multi-question session about a 50k-file repo can be answered through the
-  sub-agent pattern without the main Claude Code context absorbing any file
+  sub-agent pattern without the main client context absorbing any file
   contents directly.
-- Adding a second repo doesn't require restarting Claude Code.
+- Adding a second repo doesn't require restarting Codex or Claude Code.
 - After 24h of idle, the next tool call transparently pulls the latest
   default branch.

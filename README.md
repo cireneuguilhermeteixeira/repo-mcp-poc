@@ -1,13 +1,18 @@
 # repo-mcp-poc
 
-`repo-mcp` is a local MCP server that lets Claude Code work with GitHub repositories as first-class context. You register a repo once (it gets cloned to `~/.mcp/repo-tool/repos/`) and Claude can then call tools like `list_repos`, `tree`, `read_file`, `grep`, `list_files`, `git_log`, and `repo_info` against it — so questions like "what modules does Spring have?" or "how does ConcurrentLruCache work?" are answered straight from the source code instead of guesses or stale training data.
+`repo-mcp` is a local MCP server that lets Codex and Claude work with GitHub repositories as first-class context. You register a repo once (it gets cloned to `~/.mcp/repo-tool/repos/`) and either client can then call tools like `list_repos`, `tree`, `read_file`, `grep`, `list_files`, `git_log`, and `repo_info` against it — so questions like "what modules does Spring have?" or "how does ConcurrentLruCache work?" are answered straight from the source code instead of guesses or stale training data.
+
+`git` is required. `ripgrep` is optional: if it is not installed, the `grep` tool falls back to standard `grep`, which is slower but functional.
+
+`install.sh` registers the server in both `~/.codex/config.toml` and `~/.claude.json`, so one installation works on Linux and macOS for Codex and Claude.
 
 See [design-doc.md](./design-doc.md) for architecture and design details.
 
-# Usaage Sample
+# Usage Sample
 
 ```
 ❯ ./install.sh
+repo-mcp already registered in /Users/diegopacheco/.codex/config.toml
 repo-mcp already registered in /Users/diegopacheco/.claude.json
 Add a GitHub repo now? [y/N] y
 GitHub URL: https://github.com/spring-projects/spring-framework
@@ -21,7 +26,8 @@ Add another GitHub repo? [y/N] n
 Installed to /Users/diegopacheco/.mcp/repo-tool
 Entry:      /Users/diegopacheco/.mcp/repo-tool/bin/repo-mcp
 Registry:   /Users/diegopacheco/.mcp/repo-tool/registry.json
-Re-run install.sh to add more repos, or call add_repo from Claude Code.
+Clients:    /Users/diegopacheco/.codex/config.toml, /Users/diegopacheco/.claude.json
+Re-run install.sh to add more repos, or call add_repo from Codex or Claude.
 Uninstall:  /Users/diegopacheco/git/diegopacheco/ai-playground/pocs/repo-mcp-poc/uninstall.sh
 ❯ cat /Users/diegopacheco/.mcp/repo-tool/registry.json
 {
